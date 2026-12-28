@@ -1,0 +1,5 @@
+# Names the lists do not know: a host, a tab, a name. One line for each name.
+# The host must be in the index already; a line cannot add a site.
+# Open a pull request to add one. Say in it where the name is used.
+news.ycombinator.com	Hacker News
+news.ycombinator.com	HN
