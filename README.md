@@ -4,7 +4,7 @@ One small file that answers "which site is called this?" with no network: someon
 
 It is built from public lists and read by a browser as the person types. Nothing about what is typed leaves the machine.
 
-**Status:** early (2026-12-28). The code is MIT; the built files are CC BY-SA 4.0 (`DATA.md`). [Bare](https://github.com/azer) reads it.
+**Status:** early (2026-12-28). The code is MIT; the built files are CC BY-SA 4.0 (`DATA.md`).
 
 ## Measured
 
