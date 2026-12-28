@@ -1,0 +1,3 @@
+# Sites a list of adult, gambling or harmful sites names, that are not: one host on a line, and why after a #.
+mundodeportivo.com # a newspaper
+sportingnews.com # sports news

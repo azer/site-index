@@ -11,21 +11,26 @@ permissions:
 jobs:
   build:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: The public lists
         run: build/fetch.sh
       - name: The index
         run: |
-          python3 build/build.py --out out/sites.bsi
+          python3 build/build.py --out out/sites.bsi --left-out out/left-out.txt
           python3 build/build.py --out out/core.bsi --limit 50000
       - name: Does it find the sites?
         run: |
           swiftc -O reader/SiteIndex.swift reader/main.swift -o out/site-index
-          out/site-index out/sites.bsi check test/sites.tsv 85
-          out/site-index out/core.bsi check test/sites.tsv 85
+          out/site-index out/sites.bsi check test/sites.tsv 88
+          out/site-index out/core.bsi check test/sites.tsv 88
+          out/site-index out/sites.bsi none test/never.tsv
           out/site-index out/sites.bsi time
+      - name: Sign
+        env:
+          SITE_INDEX_KEY: ${{ secrets.SITE_INDEX_KEY }}
+        run: swift build/sign.swift out/sites.bsi out/core.bsi
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -35,10 +40,11 @@ jobs:
           shasum -a 256 sites.bsi core.bsi > SHA256SUMS
           {
             echo "Built on $day from the Chrome UX Report, the Majestic Million and Wikidata."
-            echo "The files are offered under CC BY-SA 4.0; see DATA.md."
+            echo "The files are offered under CC BY-SA 4.0; see DATA.md. Each has an Ed25519 signature beside it; the public key is in the README."
             echo
             echo '```'
             cat SHA256SUMS
             echo '```'
           } > notes.md
-          gh release create "$day" sites.bsi core.bsi SHA256SUMS --title "$day" --notes-file notes.md
+          gh release delete "$day" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$day" sites.bsi core.bsi $(ls sites.bsi.sig core.bsi.sig 2>/dev/null) SHA256SUMS left-out.txt --title "$day" --notes-file notes.md

@@ -2,6 +2,7 @@ import Foundation
 
 // site-index <file> find <words…>      the sites of that name
 // site-index <file> check <tests.tsv>  how many of the names lead to their site
+// site-index <file> none <never.tsv>  that what must not be there is not
 // site-index <file> time               how long a lookup takes
 
 let arguments = CommandLine.arguments
@@ -34,6 +35,16 @@ case "check":
   print("\(all) names · typed whole, the site is first: \(whole) (\(whole * 100 / all) %) · typed half, it is among three: \(half) (\(half * 100 / all) %) · another site claims the whole name: \(wrong)")
   misses.forEach { print("  " + $0) }
   if arguments.count > 4, let least = Int(arguments[4]), whole * 100 / all < least { exit(1) }
+case "none":
+  // What is typed, a tab, and a word that no host among its rows may contain.
+  var bad: [String] = []
+  for line in try! String(contentsOfFile: arguments[3], encoding: .utf8).split(separator: "\n") where !line.hasPrefix("#") {
+    let parts = line.split(separator: "\t").map(String.init)
+    guard parts.count == 2 else { continue }
+    for site in index.sites(named: parts[0], limit: 8) where site.host.contains(parts[1]) { bad.append("\(parts[0]) -> \(site.host)") }
+  }
+  print(bad.isEmpty ? "none of the sites that must not be there is there" : "THERE, AND MUST NOT BE: " + bad.joined(separator: ", "))
+  if !bad.isEmpty { exit(1) }
 case "time":
   let words = ["g", "go", "git", "github", "new york", "hacker news", "amaz", "wikipedia", "zzz", "the", "b", "bank of", "you", "x", "stack overflow", "reddit", "net", "a", "s", "open"]
   var times: [Double] = []

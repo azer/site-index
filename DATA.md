@@ -8,7 +8,7 @@ The code in this repository is under the MIT licence (`LICENSE`). The files it b
 | [Majestic Million](https://majestic.com/reports/majestic-million), Majestic | The rank of domains by links to them | CC BY 3.0 |
 | [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) | Official websites, names and other names | CC0 |
 | [Public Suffix List](https://publicsuffix.org), Mozilla | Where the name of a site ends | MPL 2.0. Used to build; not contained |
-| [StevenBlack/hosts](https://github.com/StevenBlack/hosts), the porn-only list | Which sites answer only to their whole name | MIT; its sources are MIT and CC BY 4.0 |
+| [The Block List Project](https://github.com/blocklistproject/Lists) | Which sites are left out: adult, gambling, and those that did harm | The Unlicense. Used to build; what it names is not contained |
 
 Chrome's list is read from the copy kept at [zakird/crux-top-lists](https://github.com/zakird/crux-top-lists). Wikidata is asked through [QLever](https://qlever.dev).
 
