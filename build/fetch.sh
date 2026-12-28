@@ -2,12 +2,11 @@
 # Downloads the public lists the index is built from, into data/.
 set -e
 cd "$(dirname "$0")/.."
-mkdir -p data/blocked
+mkdir -p data/quiet
 agent="site-index-build/0.1"
 
-# Tranco: a ranking of domains, merged from several and hardened against manipulation. https://tranco-list.eu
-curl -fsSL -A "$agent" -o data/tranco.zip https://tranco-list.eu/top-1m.csv.zip
-unzip -o -q data/tranco.zip -d data
+# The Majestic Million: domains by how many others link to them. https://majestic.com/reports/majestic-million
+curl -fsSL -A "$agent" -o data/majestic.csv https://downloads.majestic.com/majestic_million.csv
 
 # The Chrome UX Report's origins by rank bucket, as kept at github.com/zakird/crux-top-lists.
 curl -fsSL -A "$agent" -o data/crux.csv.gz https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/current.csv.gz
@@ -15,8 +14,8 @@ curl -fsSL -A "$agent" -o data/crux.csv.gz https://raw.githubusercontent.com/zak
 # Where the name of a site ends and its suffix begins. https://publicsuffix.org
 curl -fsSL -A "$agent" -o data/psl.dat https://publicsuffix.org/list/public_suffix_list.dat
 
-# Phishing sites, to leave out. https://phishing.army
-curl -fsSL -A "$agent" -o data/blocked/phishing-army.txt https://phishing.army/download/phishing_army_blocklist.txt
+# Adult sites: they stay in the index, and answer only to their whole name. https://github.com/StevenBlack/hosts
+curl -fsSL -A "$agent" -o data/quiet/porn.txt https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts
 
 # Wikidata: the official website of things, with their English names and what else they are called.
 # From QLever's copy of Wikidata, which answers the whole question at once.
@@ -28,4 +27,4 @@ SELECT ?item ?url ?label ?links WHERE { ?item wdt:P856 ?url . ?item wikibase:sit
 ask 'PREFIX wdt: <http://www.wikidata.org/prop/direct/> PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
 SELECT ?item ?alias WHERE { ?item wdt:P856 ?url . ?item skos:altLabel ?alias . FILTER(LANG(?alias) = "en") }' data/wikidata-aliases.tsv
 
-wc -l data/top-1m.csv data/wikidata.tsv data/wikidata-aliases.tsv
+wc -l data/majestic.csv data/wikidata.tsv data/wikidata-aliases.tsv

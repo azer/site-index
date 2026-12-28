@@ -66,39 +66,44 @@ public final class SiteIndex {
 
   private func sites(typed: String, limit: Int) -> [Site] {
     guard !typed.isEmpty, limit > 0 else { return [] }
+    let prefix = Array(typed.utf8)
+    // One row for a site and its parts, unless more than one word is typed ("google docs").
+    let isOnePerSite = !typed.contains(" ")
     var values: [(worth: Int, value: Int)] = [], whole = Set<Int>()
     if let ready = hot[typed] {
       values = ready.enumerated().map { ($0.offset, $0.element) }
-      // Only the first of the ready ones can be the site of exactly this name.
-      return rows(values.prefix(limit).map(\.value), exact: isName(typed, of: ready.first))
-    }
-    let prefix = Array(typed.utf8)
-    var block = firstBlock(for: prefix)
-    scan: while block < keyBlocks {
-      for line in keys(in: block).split(separator: 10) {
-        guard let tab = line.lastIndex(of: 9) else { continue }
-        let key = line[line.startIndex..<tab]
-        if key.lexicographicallyPrecedes(prefix) { continue }
-        guard key.starts(with: prefix) else { break scan }
-        guard let value = Int(String(decoding: line[line.index(after: tab)...], as: UTF8.self)) else { continue }
-        let isInner = value & 1 == 1
-        let row = value >> 1
-        if !isInner && key.count == prefix.count { whole.insert(row) }
-        values.append((isInner ? row << SiteIndex.inner : key.count == prefix.count ? row >> SiteIndex.exact : row, value))
+      if let first = ready.first, first & 1 == 0, isName(typed, of: first) { whole.insert(first >> 2) }
+    } else {
+      var block = firstBlock(for: prefix)
+      scan: while block < keyBlocks {
+        for line in keys(in: block).split(separator: 10) {
+          guard let tab = line.lastIndex(of: 9) else { continue }
+          let key = line[line.startIndex..<tab]
+          if key.lexicographicallyPrecedes(prefix) { continue }
+          guard key.starts(with: prefix) else { break scan }
+          guard let value = Int(String(decoding: line[line.index(after: tab)...], as: UTF8.self)) else { continue }
+          let row = value >> 2, isInner = value & 1 == 1, isWhole = key.count == prefix.count
+          if value & 2 == 2, !isWhole { continue } // answers only to its whole name
+          if !isInner && isWhole { whole.insert(row) }
+          values.append((isInner ? row << SiteIndex.inner : isWhole ? row >> SiteIndex.exact : row, value))
+        }
+        block += 1
       }
-      block += 1
+      values.sort { ($0.worth, $0.value) < ($1.worth, $1.value) }
     }
-    values.sort { ($0.worth, $0.value) < ($1.worth, $1.value) }
-    var seen = Set<Int>(), best: [Int] = []
-    for one in values where seen.insert(one.value >> 1).inserted {
-      best.append(one.value)
-      if best.count == limit { break }
+    var seen = Set<Int>(), families = Set<String>(), found: [Site] = [], blocks: [Int: [Substring]] = [:]
+    for one in values where seen.insert(one.value >> 2).inserted {
+      guard let (site, family) = site(one.value >> 2, isExact: found.isEmpty && whole.contains(one.value >> 2), blocks: &blocks) else { continue }
+      if isOnePerSite, !families.insert(family).inserted { continue }
+      found.append(site)
+      if found.count == limit { break }
     }
-    return rows(best, exact: best.first.map { whole.contains($0 >> 1) } ?? false)
+    return found
   }
 
-  private func isName(_ typed: String, of value: Int?) -> Bool {
-    guard let value = value, value & 1 == 0, let site = rows([value], exact: false).first else { return false }
+  private func isName(_ typed: String, of value: Int) -> Bool {
+    var blocks: [Int: [Substring]] = [:]
+    guard let (site, _) = site(value >> 2, isExact: false, blocks: &blocks) else { return false }
     let label = site.host.hasPrefix("www.") ? String(site.host.dropFirst(4)) : site.host
     return SiteIndex.normal(site.name) == typed || SiteIndex.normal(String(label.split(separator: ".").first ?? "")) == typed
   }
@@ -120,19 +125,19 @@ public final class SiteIndex {
     SiteIndex.inflate(data, from: keyData + number(keyIndex + 4 * block), to: keyData + number(keyIndex + 4 * block + 4), room: 16 << 10)
   }
 
-  private func rows(_ values: [Int], exact: Bool) -> [Site] {
-    var blocks: [Int: [Substring.UTF8View.SubSequence]] = [:]
-    return values.enumerated().compactMap { place, value in
-      let row = value >> 1, block = row / SiteIndex.rowsPerBlock
-      guard row < count else { return nil }
-      if blocks[block] == nil {
-        let text = String(decoding: SiteIndex.inflate(data, from: rowData + number(rowIndex + 4 * block), to: rowData + number(rowIndex + 4 * block + 4), room: 32 << 10), as: UTF8.self)
-        blocks[block] = text[...].utf8.split(separator: 10, omittingEmptySubsequences: false)
-      }
-      let at = (row % SiteIndex.rowsPerBlock) * 2
-      guard let lines = blocks[block], at + 1 < lines.count else { return nil }
-      return Site(host: String(lines[at]) ?? "", name: String(lines[at + 1]) ?? "", rank: row, isExact: exact && place == 0)
+  /// A site and the site it is a part of.
+  private func site(_ row: Int, isExact: Bool, blocks: inout [Int: [Substring]]) -> (Site, String)? {
+    let block = row / SiteIndex.rowsPerBlock
+    guard row < count else { return nil }
+    if blocks[block] == nil {
+      let text = String(decoding: SiteIndex.inflate(data, from: rowData + number(rowIndex + 4 * block), to: rowData + number(rowIndex + 4 * block + 4), room: 32 << 10), as: UTF8.self)
+      blocks[block] = text.split(separator: "\n", omittingEmptySubsequences: false)
     }
+    let at = (row % SiteIndex.rowsPerBlock) * 2
+    guard let lines = blocks[block], at + 1 < lines.count else { return nil }
+    let parts = lines[at].split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+    let family = String(parts.last ?? "")
+    return (Site(host: parts.joined(), name: String(lines[at + 1]), rank: row, isExact: isExact), family)
   }
 
   private static func inflate(_ data: Data, from: Int, to: Int, room: Int) -> Data {

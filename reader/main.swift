@@ -33,6 +33,7 @@ case "check":
   let all = lines.count
   print("\(all) names · typed whole, the site is first: \(whole) (\(whole * 100 / all) %) · typed half, it is among three: \(half) (\(half * 100 / all) %) · another site claims the whole name: \(wrong)")
   misses.forEach { print("  " + $0) }
+  if arguments.count > 4, let least = Int(arguments[4]), whole * 100 / all < least { exit(1) }
 case "time":
   let words = ["g", "go", "git", "github", "new york", "hacker news", "amaz", "wikipedia", "zzz", "the", "b", "bank of", "you", "x", "stack overflow", "reddit", "net", "a", "s", "open"]
   var times: [Double] = []

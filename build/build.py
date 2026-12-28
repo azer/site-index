@@ -3,8 +3,8 @@
   python3 build/build.py --out out/sites.bsi [--limit 100000]
 
 Sources, in data/ (see build/fetch.sh): the Chrome UX Report's origins, the
-Tranco ranking, Wikidata's official websites, the public suffix list, and the
-hand-kept files in names/. The format is described in FORMAT.md.
+Majestic Million, Wikidata's official websites, the public suffix list, a list
+of adult sites, and the hand-kept files in names/. The format is described in FORMAT.md.
 """
 import argparse, collections, csv, glob, gzip, heapq, io, os, struct, sys, time, unicodedata, zipfile, zlib
 from urllib.parse import urlsplit
@@ -20,7 +20,8 @@ MAX_KEY = 48     # bytes
 MAX_WORDS = 6
 INNER = 3        # a match inside a name counts as a site this many doublings less popular
 EXACT = 6        # and the whole name as one so many doublings more popular
-TRANCO_ONLY = 500_000  # sites Chrome's list does not have are taken from so far down Tranco's
+LINKED_ONLY = 300_000  # sites Chrome's list does not have are taken from so far down Majestic's
+KNOWN = 10       # a Wikidata entry in fewer languages than this names a site only when it is named as the host is
 WIDE = 300_000   # only so many sites are found by a later word of their name too
 
 
@@ -56,9 +57,11 @@ class Suffixes:
         return labels[:i - 1], labels[i - 1], ".".join(labels[i:])
 
 
-def read_tranco():
-    path = os.path.join(DATA, "top-1m.csv")
-    return {domain: int(rank) for rank, domain in csv.reader(open(path, encoding="utf-8"))}
+def read_linked():
+    """The Majestic Million: domains by how many others link to them."""
+    with open(os.path.join(DATA, "majestic.csv"), encoding="utf-8") as lines:
+        next(lines)
+        return {row[2]: int(row[0]) for row in csv.reader(lines)}
 
 
 def read_crux():
@@ -69,9 +72,10 @@ def read_crux():
             yield origin, int(rank)
 
 
-def read_blocked():
+def read_hosts(folder, hand):
+    """Hosts from lists in a folder of data/ and from a hand-kept file: one on a line, also in the form of a hosts file."""
     blocked = set()
-    for path in glob.glob(os.path.join(DATA, "blocked", "*.txt")) + [os.path.join(NAMES, "blocked.txt")]:
+    for path in glob.glob(os.path.join(DATA, folder, "*.txt")) + [os.path.join(NAMES, hand)]:
         if not os.path.exists(path): continue
         for line in open(path, encoding="utf-8", errors="replace"):
             line = line.split("#")[0].strip().lower()
@@ -102,6 +106,7 @@ def read_wikidata():
         host, links = bare(where.hostname.lower()), int(links) if links.isdigit() else 0
         # "Toyota" before "Toyota GR Yaris Rally2" for toyota.com: the thing named as the site is, then the best known.
         fit = (normal(label).replace(" ", "") == host.split(".")[0].replace("-", ""), links)
+        if not fit[0] and links < KNOWN: continue
         if host not in best or fit > best[host][2]: best[host] = (item, label, fit)
     owner = {item: host for host, (item, _, _) in best.items()}
     names = {host: [label] for host, (_, label, _) in best.items()}
@@ -157,10 +162,11 @@ def main():
     args = parser.parse_args()
     started = time.time()
 
-    suffixes, tranco, blocked = Suffixes(os.path.join(DATA, "psl.dat")), read_tranco(), read_blocked()
+    suffixes, tranco = Suffixes(os.path.join(DATA, "psl.dat")), read_linked()
+    blocked, quiet = read_hosts("blocked", "blocked.txt"), read_hosts("quiet", "quiet.txt")
     names, hand = read_wikidata(), read_hand()
 
-    # Which sites: where people go with Chrome (CrUX), and what is asked for most (Tranco).
+    # Which sites: where people go with Chrome (CrUX), and what the web links to most (Majestic).
     # In which order: by both together. A site only one of them knows stands far behind one both do.
     import math
     def place(bucket, rank): return math.log(bucket or 3_000_000) + 1.5 * math.log(rank or 3_000_000)
@@ -176,39 +182,47 @@ def main():
         seen.add(short)
         if not subs: homes.add(home)
         # A part of a site (docs.google.com) comes after the site itself: the name is the whole site's first.
-        sites.append((place(bucket, tranco.get(home)) + (3 if subs else 0), len(short), host, subs, label))
+        sites.append((place(bucket, tranco.get(home)) + (3 if subs else 0), len(short), host, subs, label, home))
     for origin, bucket in read_crux():
         if not origin.startswith("https://"): dropped["not https"] += 1; continue
         host = origin[8:].lower()
         if ":" in host or host.replace(".", "").isdigit(): dropped["a port or a number"] += 1; continue
         take(host, bucket)
     for home, rank in tranco.items():
-        if rank <= TRANCO_ONLY and home not in homes and home.count(".") >= 1 and not home.replace(".", "").isdigit(): take(home, 0)
+        if rank <= LINKED_ONLY and home not in homes and home.count(".") >= 1 and not home.replace(".", "").isdigit(): take(home, 0)
     sites.sort()
     if args.limit: sites = sites[:args.limit]
 
-    rows, keys, named = [], [], 0
-    for row, (_, _, host, subs, label) in enumerate(sites):
+    # Value of a key: the row, then whether the site answers only to its whole name, then whether the key begins at a later word.
+    labels = {label for _, _, _, subs, label, _ in sites if not subs}
+    rows, keys, family, named, hushed = [], [], [], 0, 0
+    for row, (_, _, host, subs, label, home) in enumerate(sites):
         short = bare(host)
         known = hand.get(short, []) + names.get(short, [])
         name = known[0] if known else ""
         if normal(name) == normal(label) and name.lower() == label: name = ""
         named += bool(name)
-        rows.append((host, name))
+        # The host is written with a stroke before the site it is a part of: docs./google.com
+        rows.append((host[:len(host) - len(home)] + "/" + home if host != home else host, name))
+        family.append(home)
+        hush = 2 if short in quiet or home in quiet else 0
+        hushed += bool(hush)
+        # Another name that is some other site's own name is not taken: "zeit" stays zeit.de though Vercel was called so.
+        others = [alias for alias in known[1:] if normal(alias).replace(" ", "") not in labels or normal(alias).replace(" ", "") == label]
         # docs.google.com is "docs google" and, as people say it, "google docs".
-        texts = {" ".join(subs + [label])} | ({" ".join([label] + subs)} if row < WIDE else set()) | set(known)
+        texts = {" ".join(subs + [label])} | ({" ".join([label] + subs)} if row < WIDE else set()) | set(known[:1] + others + hand.get(short, []))
         mine = {}
         for text in texts:
             for key, inner in keys_of(text):
-                if (row < WIDE or not inner) and len(key.encode()) <= MAX_KEY: mine[key] = min(inner, mine.get(key, 1))
-        keys.extend((key.encode(), row << 1 | inner) for key, inner in mine.items())
+                if (row < WIDE or not inner) and not (hush and inner) and len(key.encode()) <= MAX_KEY: mine[key] = min(inner, mine.get(key, 1))
+        keys.extend((key.encode(), row << 2 | hush | inner) for key, inner in mine.items())
     missing = [host for host in hand if host not in seen]
     if missing and not args.limit: print("names/names.tsv: not in the index, so without effect:", ", ".join(sorted(missing)[:20]))
     keys.sort()
 
     # The best rows of the prefixes too common to look through.
     def worth(key, prefix, value):
-        row = value >> 1
+        row = value >> 2
         return row << INNER if value & 1 else row >> EXACT if key == prefix else row
     counts = collections.Counter()
     for key, _ in keys:
@@ -221,13 +235,17 @@ def main():
         for n in range(1, len(text) + 1):
             best = hot.get(text[:n])
             if best is None: break
+            if value & 2 and n < len(text): continue  # only to its whole name
             best.append((worth(text, text[:n], value), value))
     hot_lines = []
     for prefix in sorted(hot, key=lambda p: p.encode()):
-        chosen, rows_seen = [], set()
+        chosen, rows_seen, families = [], set(), set()
         for _, value in sorted(hot[prefix]):
-            if value >> 1 in rows_seen: continue
-            rows_seen.add(value >> 1); chosen.append(str(value))
+            row = value >> 2
+            if row in rows_seen: continue
+            # One row for a site and its parts, unless more than one word is typed ("google docs").
+            if " " not in prefix and family[row] in families: continue
+            rows_seen.add(row); families.add(family[row]); chosen.append(str(value))
             if len(chosen) == BEST: break
         hot_lines.append(prefix + "\t" + ",".join(chosen))
     raw = zlib.compressobj(9, zlib.DEFLATED, -15)
@@ -253,7 +271,7 @@ def main():
         for section in sections: out.write(section)
 
     size = os.path.getsize(args.out)
-    print("%s: %d sites, %d with a name of their own, %d keys, %d ready prefixes" % (args.out, len(rows), named, len(keys), len(hot_lines)))
+    print("%s: %d sites, %d with a name of their own, %d that answer only to their whole name, %d keys, %d ready prefixes" % (args.out, len(rows), named, hushed, len(keys), len(hot_lines)))
     print("  %.2f MB: rows %.2f, keys %.2f, first keys %.2f, ready %.2f" % (size / 1e6, len(row_data) / 1e6, len(key_data) / 1e6, (len(first_data) + 4 * len(first_index)) / 1e6, len(hot_data) / 1e6))
     print("  left out:", dict(dropped), "· %.0f s" % (time.time() - started))
 

@@ -1,0 +1,1 @@
+# Sites that answer only to their whole name, never to its beginning: one host on a line.

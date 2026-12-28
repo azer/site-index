@@ -1,0 +1,44 @@
+name: Build the index
+
+on:
+  schedule:
+    - cron: "0 5 1 * *" # the first of each month
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: The public lists
+        run: build/fetch.sh
+      - name: The index
+        run: |
+          python3 build/build.py --out out/sites.bsi
+          python3 build/build.py --out out/core.bsi --limit 50000
+      - name: Does it find the sites?
+        run: |
+          swiftc -O reader/SiteIndex.swift reader/main.swift -o out/site-index
+          out/site-index out/sites.bsi check test/sites.tsv 85
+          out/site-index out/core.bsi check test/sites.tsv 85
+          out/site-index out/sites.bsi time
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          day=$(date -u +%Y-%m-%d)
+          cd out
+          shasum -a 256 sites.bsi core.bsi > SHA256SUMS
+          {
+            echo "Built on $day from the Chrome UX Report, the Majestic Million and Wikidata."
+            echo "The files are offered under CC BY-SA 4.0; see DATA.md."
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } > notes.md
+          gh release create "$day" sites.bsi core.bsi SHA256SUMS --title "$day" --notes-file notes.md
